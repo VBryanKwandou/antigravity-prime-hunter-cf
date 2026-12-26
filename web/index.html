@@ -514,8 +514,13 @@
     </div>
 
     <div class="panel" style="margin-top:14px">
-      <div class="panel-title"><h3>Jalankan Prover Native Gratis (Pendamping Cloudflare)</h3></div>
-      <p class="panel-desc">Frontend ini 100% statis di Vercel (tanpa serverless function / cron Vercel). Seluruh komputasi sieve berjalan di Cloudflare Workers Free, sedangkan pembuktian FFT penuh dijalankan gratis di PC/GPU lokal:</p>
+      <div class="panel-title"><h3>Prover Cloud Otomatis (PRST v14.0) &amp; Arsip Bukti</h3></div>
+      <p class="panel-desc">Frontend Vercel ini 100% statis (0% serverless function / cron Vercel). Seluruh komputasi sieve berjalan 24/7 di Cloudflare Workers Free (cap &le; 10%), sedangkan pembuktian penuh <code>PRST v14.0</code> berjalan otomatis setiap 6 jam di cloud tanpa perlu PC/warnet 24 jam:</p>
+      <ul style="margin:0 0 12px 18px;padding:0;font-size:13px;color:var(--text-muted);display:grid;gap:6px">
+        <li><a href="https://github.com/VBryanKwandou/antigravity-prime-hunter-cf/actions" target="_blank" rel="noopener">GitHub Actions Cloud Prover &amp; Artifact Bukti</a> (<code>prime.txt</code>, <code>record-proofs.txt</code> — retensi 90 hari).</li>
+        <li><a href="https://github.com/VBryanKwandou/antigravity-prime-hunter-cf/blob/main/colab/prime_hunter_colab.ipynb" target="_blank" rel="noopener">Notebook Google Colab Free</a> (opsional untuk pembuktian tambahan).</li>
+      </ul>
+      <p class="panel-desc" style="margin-bottom:4px">Opsional — runner lokal tambahan bila diinginkan:</p>
       <pre class="code-block">node native-runner/run-record-hunter.mjs --track proth-top5000 --worker pc-utama --once
 node native-runner/run-record-hunter.mjs --track mersenne-tf --worker gpu-utama --once</pre>
       <p class="panel-desc" style="margin-top:10px;margin-bottom:0">API privat (<code>/api/hunt/trigger</code>, <code>/api/work/claim</code>, <code>/api/work/submit</code>) dilindungi Bearer token timing-safe yang tersimpan lokal di <code>.dev.vars</code> (tidak di-commit).</p>
