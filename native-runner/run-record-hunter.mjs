@@ -111,21 +111,29 @@ function appendProofLog(entry) {
   fs.appendFileSync(logPath, `${new Date().toISOString()} | ${entry}\n`, 'utf8');
 }
 
-function parseProverOutput(output, baseName) {
+function parseProverOutput(output, baseName, exitCode) {
   const normalized = String(output || '');
-  const isPrime = /\bis prime!?/i.test(normalized);
-  const isComposite = /\bis not prime\b|\bcomposite\b|\bis divisible by\b|\bfactor[:\s=]+[0-9]+/i.test(normalized);
+  const isPrst = baseName.toLowerCase().includes('prst');
+  if (isPrst && exitCode === 1) {
+    throw new Error(`PRST failed with exit code 1 (PRST_EXIT_FAILURE)`);
+  }
+
+  const isPrime = (isPrst && exitCode === 2) || /\bis prime!?/i.test(normalized);
+  const isComposite = /\bis not prime\b|\bcomposite\b|\bdivisible by\b|\bfactor[:\s=]+[0-9]+/i.test(normalized);
 
   const res64Match = normalized.match(/RES64[:\s=]+([0-9A-Fa-f]{8,})/i);
   const resMatch = normalized.match(/\bRES(?:64)?[:\s=]+([0-9A-Fa-f]+)/i);
-  const factorMatch = normalized.match(/(?:is divisible by|factor[:\s=]+)\s*([0-9]{2,})/i);
+  const factorMatch = normalized.match(/(?:divisible by|factor[:\s=]+)\s*([0-9]{2,})/i);
+  const baseMatch = normalized.match(/\ba\s*=\s*([0-9]+)/i);
   const witness = res64Match
     ? `RES64=${res64Match[1]}`
     : factorMatch
       ? `factor=${factorMatch[1]}`
       : resMatch
         ? `RES=${resMatch[1]}`
-        : `${baseName}-verified`;
+        : baseMatch
+          ? `a=${baseMatch[1]}`
+          : `${baseName}-verified`;
 
   if (isPrime && !isComposite) return { status: 'proven_prime', witness };
   if (isComposite) return { status: 'composite', witness };
@@ -176,7 +184,7 @@ function runProver(candidate, abcFile, opts, remainingMs) {
   const tail = combined.length > 1500 ? combined.slice(-1500) : combined;
   console.log(tail);
 
-  const parsed = parseProverOutput(combined, path.basename(binPath));
+  const parsed = parseProverOutput(combined, path.basename(binPath), proc.status);
   return {
     executed: true,
     status: parsed.status,
