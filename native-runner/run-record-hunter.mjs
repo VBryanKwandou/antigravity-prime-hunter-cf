@@ -158,7 +158,7 @@ function runProver(candidate, abcFile, opts, remainingMs) {
   const baseName = path.basename(binPath).toLowerCase();
   let args;
   if (baseName.includes('prst')) {
-    args = [candidate.expression, '-t', String(opts.threads), '-trial', '-log', 'prime'];
+    args = [candidate.expression, '-t', String(opts.threads), '-trial', '-log', 'info', 'prime'];
   } else if (baseName.includes('pfgw')) {
     args = ['-tp', abcFile];
   } else {
