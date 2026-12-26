@@ -338,6 +338,38 @@ export function renderDashboardHtml(origin) {
   }
   .steps li { margin-bottom: 8px; }
   .steps strong { color: var(--text); }
+  .checklist {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 10px;
+  }
+  .checklist label {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: #0e141c;
+    font-size: 13px;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .checklist input[type="checkbox"] {
+    margin-top: 3px;
+    width: 16px;
+    height: 16px;
+    accent-color: var(--primary);
+    flex-shrink: 0;
+  }
+  .checklist label.done {
+    border-color: rgba(16, 185, 129, 0.4);
+    background: rgba(16, 185, 129, 0.06);
+    color: var(--text);
+  }
+  .checklist strong { color: var(--text); }
 
   details summary {
     cursor: pointer;
@@ -420,9 +452,9 @@ export function renderDashboardHtml(origin) {
       </div>
       <div class="metric-card">
         <div class="metric-label">Proyeksi Bulanan Cron</div>
-        <div class="metric-value" id="b-mo-val">1,44%</div>
-        <div class="metric-sub" id="b-mo-sub">1.440 cron/hari · target CPU &le; 5 ms / run</div>
-        <div class="bar-track"><div class="bar-fill" id="b-mo-bar" style="width:14.4%"></div></div>
+        <div class="metric-value" id="b-mo-val">0,72%</div>
+        <div class="metric-sub" id="b-mo-sub">720 cron/hari · target CPU &le; 5 ms / run</div>
+        <div class="bar-track"><div class="bar-fill" id="b-mo-bar" style="width:7.2%"></div></div>
       </div>
     </div>
   </section>
@@ -535,26 +567,45 @@ export function renderDashboardHtml(origin) {
 
   <section class="section">
     <div class="section-head">
-      <h2 class="section-title">Native Runner Gratis &amp; Pengakuan Resmi</h2>
-      <span class="section-meta">Gunakan endpoint ini: <code>${safeOrigin}</code></span>
+      <h2 class="section-title">Step-by-Step Submit Agar Diakui Dunia</h2>
+      <span class="section-meta">Checklist tersimpan otomatis di browser (<code>localStorage</code>)</span>
     </div>
     <div class="tracks-grid">
       <article class="panel">
-        <div class="panel-title"><h3>Jalankan Prover Native (Gratis)</h3></div>
-        <p class="panel-desc">Cloudflare Free menyaring kandidat murah (cap 10 ms CPU). Pembuktian FFT penuh dijalankan gratis di komputer sendiri dengan PRST / LLR2 / PFGW / GpuOwl.</p>
-        <pre class="code-block">node native-runner/run-record-hunter.mjs --track proth-top5000 --worker pc-utama --once
-node native-runner/run-record-hunter.mjs --track mersenne-tf --worker gpu-utama --once</pre>
-        <p class="panel-desc" style="margin-top:10px;margin-bottom:0">API privat (<code>/api/hunt/trigger</code>, <code>/api/work/claim</code>, <code>/api/work/submit</code>) dilindungi Bearer token timing-safe. Token disimpan lokal di <code>.dev.vars</code> (tidak di-commit).</p>
+        <div class="panel-title">
+          <h3>Jalur A — Top 5000 / Archivable Top 20 (t5k.org)</h3>
+          <span class="badge badge-emerald">Proth k&middot;2^n+1</span>
+        </div>
+        <p class="panel-desc">Jalur paling realistis untuk mendapatkan pengakuan resmi dalam hitungan minggu/bulan dengan compute lokal gratis.</p>
+        <ul class="checklist" id="checklist-a">
+          <li><label><input type="checkbox" data-check="a1" /><span><strong>1. Buat akun prover resmi</strong> di <a href="https://t5k.org/bios/" target="_blank" rel="noopener">t5k.org/bios/</a> dan siapkan proof-code sesuai software (<code>PRST</code>, <code>LLR2</code>, atau <code>PFGW</code>).</span></label></li>
+          <li><label><input type="checkbox" data-check="a2" /><span><strong>2. Bukti deterministik penuh</strong> pada kandidat survivor (<code>n &ge; 3.200.000</code>, &ge; 963.296 digit — di atas ambang Top 5000 ~957.000 digit) menggunakan PRST / LLR2 / PFGW64. Simpan output log lengkap beserta <code>RES64</code> / witness.</span></label></li>
+          <li><label><input type="checkbox" data-check="a3" /><span><strong>3. Submit ekspresi aljabar</strong> (<code>k*2^n+1</code>) + log bukti melalui <a href="https://t5k.org" target="_blank" rel="noopener">t5k.org</a>. Untuk bentuk khusus di bawah 957.000 digit (Cullen, Woodall, Palindrome, Repunit, Generalized Fermat), submit ke kategori <strong>Archivable Top 20</strong>.</span></label></li>
+          <li><label><input type="checkbox" data-check="a4" /><span><strong>4. Tunggu verifikasi validator t5k.org.</strong> Jika lolos, nama akun prover dan angka prima Anda masuk peringkat permanen dunia.</span></label></li>
+        </ul>
       </article>
 
       <article class="panel">
-        <div class="panel-title"><h3>Langkah Submit Agar Diakui Dunia</h3></div>
-        <ol class="steps">
-          <li><strong>Proth Top-5000 (&ge; 957.000 digit):</strong> Daftar akun prover di <a href="https://t5k.org/bios/" target="_blank" rel="noopener">t5k.org</a>, pilih proof-code (mis. PRST / LLR2 / PFGW), submit bentuk ekspresi <code>k*2^n+1</code> + log bukti deterministik.</li>
-          <li><strong>Kategori Archivable Top-20:</strong> Jika di bawah ambang 957.000 digit namun masuk Top-20 kategori khusus (Cullen, Woodall, Palindrome, GFN, Repunit), submit dengan bukti penuh ke halaman kategori terkait di t5k.org.</li>
-          <li><strong>Mersenne (&gt; 41 juta digit):</strong> Untuk penemuan M_p baru, jalankan klien resmi GIMPS (PRPLL/GpuOwl/mprime) agar sertifikat Gerbicz terunggah otomatis ke PrimeNet, jangan matikan mesin, lalu konfirmasi di forum <a href="https://www.mersenne.org" target="_blank" rel="noopener">mersenne.org</a>.</li>
-        </ol>
+        <div class="panel-title">
+          <h3>Jalur B — Rekor Utama Mersenne (GIMPS)</h3>
+          <span class="badge badge-amber">&gt; 41 Juta Digit</span>
+        </div>
+        <p class="panel-desc">Untuk pengejaran rekor dunia #1 keseluruhan (Mersenne ke-53) terkoordinasi bersama jaringan resmi PrimeNet.</p>
+        <ul class="checklist" id="checklist-b">
+          <li><label><input type="checkbox" data-check="b1" /><span><strong>1. Unduh klien resmi gratis GIMPS</strong> (<code>PRPLL</code> / <code>GpuOwl</code> untuk GPU, atau <code>Prime95</code> / <code>mprime</code> untuk CPU) dari <a href="https://www.mersenne.org" target="_blank" rel="noopener">mersenne.org</a>.</span></label></li>
+          <li><label><input type="checkbox" data-check="b2" /><span><strong>2. Sambungkan ke server PrimeNet</strong> agar mendapatkan rentang eksponen resmi yang belum diuji (menghindari duplikasi dengan klaster GPU lain).</span></label></li>
+          <li><label><input type="checkbox" data-check="b3" /><span><strong>3. Saat ada PRP match / LL prime residue:</strong> jangan matikan komputer dan jangan hapus <code>results.txt</code> / proof file. Sertifikat bukti Gerbicz terunggah otomatis ke PrimeNet.</span></label></li>
+          <li><label><input type="checkbox" data-check="b4" /><span><strong>4. Hubungi administrator proyek</strong> melalui forum resmi di <a href="https://www.mersenne.org" target="_blank" rel="noopener">mersenne.org</a> untuk proses double-check independen (biasanya beberapa hari hingga minggu).</span></label></li>
+        </ul>
       </article>
+    </div>
+
+    <div class="panel" style="margin-top:14px">
+      <div class="panel-title"><h3>Jalankan Prover Native Gratis (Pendamping Cloudflare)</h3></div>
+      <p class="panel-desc">Backend Cloudflare Free (<code>${safeOrigin}</code>) menyaring kandidat murah (cap 10 ms CPU). Pembuktian FFT penuh dijalankan gratis di komputer sendiri:</p>
+      <pre class="code-block">node native-runner/run-record-hunter.mjs --track proth-top5000 --worker pc-utama --once
+node native-runner/run-record-hunter.mjs --track mersenne-tf --worker gpu-utama --once</pre>
+      <p class="panel-desc" style="margin-top:10px;margin-bottom:0">API privat (<code>/api/hunt/trigger</code>, <code>/api/work/claim</code>, <code>/api/work/submit</code>) dilindungi Bearer token timing-safe yang tersimpan lokal di <code>.dev.vars</code> (tidak di-commit).</p>
     </div>
   </section>
 
@@ -647,7 +698,7 @@ node native-runner/run-record-hunter.mjs --track mersenne-tf --worker gpu-utama 
       if (d1Bar) d1Bar.style.width = Math.min(100, (budget.d1WritesToday / budget.caps.maxDailyD1Writes) * 100).toFixed(1) + '%';
 
       setText('b-mo-val', budget.projectedMonthlyReqPct.toFixed(2) + '%');
-      setText('b-mo-sub', fmt(budget.cronRunsToday) + ' cron hari ini · proyeksi 1.440/hari');
+      setText('b-mo-sub', fmt(budget.cronRunsToday) + ' cron hari ini · proyeksi 720/hari (*/2 menit)');
       var moBar = document.getElementById('b-mo-bar');
       if (moBar) moBar.style.width = Math.min(100, budget.projectedMonthlyReqPct * 10).toFixed(1) + '%';
 
@@ -750,6 +801,23 @@ node native-runner/run-record-hunter.mjs --track mersenne-tf --worker gpu-utama 
     }
   }
 
+  var STORAGE_KEY = 'aph_submit_checklist_v1';
+  function loadChecklist() {
+    var saved = {};
+    try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {}; } catch (e) { saved = {}; }
+    document.querySelectorAll('[data-check]').forEach(function (box) {
+      var k = box.getAttribute('data-check');
+      box.checked = Boolean(saved[k]);
+      var lbl = box.closest('label');
+      if (lbl) lbl.classList.toggle('done', box.checked);
+      box.addEventListener('change', function () {
+        saved[k] = box.checked;
+        if (lbl) lbl.classList.toggle('done', box.checked);
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(saved)); } catch (e) {}
+      });
+    });
+  }
+  loadChecklist();
   refreshAll();
   setInterval(refreshAll, 30000);
 })();

@@ -93,7 +93,7 @@ function formatBudget(row, dayUtc) {
 
   const workerRequestsPct = (workerRequestsToday / CF_FREE_REQUESTS_DAY) * 100;
   const d1WritesPct = (d1WritesToday / CF_FREE_D1_WRITES_DAY) * 100;
-  const projectedDailyCron = Math.max(cronRunsToday, 1440);
+  const projectedDailyCron = Math.max(cronRunsToday, 720);
   const projectedMonthlyReqPct = (projectedDailyCron / CF_FREE_REQUESTS_DAY) * 100;
 
   return {

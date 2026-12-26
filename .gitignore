@@ -1,6 +1,7 @@
 .dev.vars
 .env
 .env.*
+.vercel
 node_modules/
 record-proofs.txt
 *.log
