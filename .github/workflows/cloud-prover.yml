@@ -42,12 +42,14 @@ jobs:
             https://github.com/patnashev/prst/releases/download/v14.0/prst-14.0-linux64.7z
           7z x -y prst-14.0-linux64.7z -oprst-bin >/dev/null
           rm -f prst-14.0-linux64.7z
-          PRST_PATH=$(find prst-bin -type f -name 'prst' | head -n 1)
+          ls -laR prst-bin
+          PRST_PATH=$(find prst-bin -type f \( -iname 'prst' -o -iname 'prst_static' -o -iname 'prst*' \) ! -iname '*.txt' ! -iname '*.ini' ! -iname '*.md' ! -iname '*.7z' ! -iname '*.doc*' | sort | head -n 1)
           if [ -z "$PRST_PATH" ]; then
             echo "ERROR: prst binary not found after extraction"
             exit 1
           fi
           chmod +x "$PRST_PATH"
+          echo "Using PRST binary: $PRST_PATH"
           echo "PRST_PATH=$PRST_PATH" >> "$GITHUB_ENV"
 
       - name: Smoke test PRST on known Proth prime (3*2^30+1)
