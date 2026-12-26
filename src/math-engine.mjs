@@ -40,6 +40,12 @@ export const DEFAULT_CONFIG = {
   prothSievePrimeCount: 160,
   prothKMin: 3,
   prothKMax: 9999,
+  prothProverNStart: 2048,
+  prothProverKMin: 3,
+  prothProverKMax: 9999,
+  prothProverPresieveAttempts: 32,
+  prothProverSievePrimeCount: 160,
+  prothProverSquaringsPerSlice: 96,
 };
 
 function modPowNum(base, exp, mod) {
@@ -774,5 +780,219 @@ export function proveProth(kInput, nInput, maxBase = 200) {
     witness: null,
     digits,
     reason: `No quadratic non-residue found up to ${maxBase}`,
+  };
+}
+
+// Track D: Autonomous chunked deterministic Proth's Theorem prover (default 2048-bit / ~617 digits).
+// Executes bounded modular squarings per Cloudflare Worker invocation (zero local PC required).
+export function stepProthProverState(state, options = {}) {
+  const nStart = Number(options.nStart ?? DEFAULT_CONFIG.prothProverNStart);
+  const kMin = Number(options.kMin ?? DEFAULT_CONFIG.prothProverKMin);
+  const kMax = Number(options.kMax ?? DEFAULT_CONFIG.prothProverKMax);
+  const presieveAttempts = Number(options.presieveAttempts ?? DEFAULT_CONFIG.prothProverPresieveAttempts);
+  const sieveCount = Math.min(
+    Number(options.sievePrimeCount ?? DEFAULT_CONFIG.prothProverSievePrimeCount),
+    SMALL_PRIMES.length
+  );
+  const squaringsPerSlice = Number(options.squaringsPerSlice ?? DEFAULT_CONFIG.prothProverSquaringsPerSlice);
+  const maxBase = Number(options.maxBase ?? 200);
+
+  const st = state && typeof state === 'object' ? { ...state } : null;
+  const stageBefore = st ? st.stage : 'idle';
+  let tested = 0;
+  let presievedOut = 0;
+
+  if (!st || st.stage === 'idle') {
+    let n = Number(st?.nextN ?? nStart);
+    let k = Number(st?.nextK ?? kMin);
+    if (k % 2 === 0) k += 1;
+    if (k < kMin) k = kMin;
+    if (k > kMax) {
+      n += 1;
+      k = kMin;
+    }
+
+    let chosenK = 0;
+    let chosenN = n;
+    if (options.fixedCandidate) {
+      chosenK = Number(options.fixedCandidate.k);
+      chosenN = Number(options.fixedCandidate.n);
+      tested = 1;
+    } else {
+      const twoPowMod = new Int32Array(sieveCount);
+      for (let i = 0; i < sieveCount; i++) {
+        twoPowMod[i] = modPowNum(2, n, SMALL_PRIMES[i]);
+      }
+
+      for (let step = 0; step < presieveAttempts; step++) {
+        if (k > kMax) {
+          n += 1;
+          k = kMin;
+          break;
+        }
+        tested++;
+        let composite = false;
+        for (let i = 0; i < sieveCount; i++) {
+          const q = SMALL_PRIMES[i];
+          if ((k * twoPowMod[i] + 1) % q === 0) {
+            composite = true;
+            break;
+          }
+        }
+        if (composite) {
+          presievedOut++;
+          k += 2;
+          continue;
+        }
+        chosenK = k;
+        chosenN = n;
+        break;
+      }
+    }
+
+    if (!chosenK) {
+      return {
+        nextState: { stage: 'idle', nextN: n, nextK: k },
+        tested,
+        presievedOut,
+        stageBefore,
+        stageAfter: 'idle',
+        provenPrime: null,
+      };
+    }
+
+    const kBig = BigInt(chosenK);
+    const nBig = BigInt(chosenN);
+    if (kBig <= 0n || (kBig & 1n) === 0n || nBig < 1n || kBig >= (1n << nBig)) {
+      const nextK = chosenK + 2 > kMax ? kMin : chosenK + 2;
+      const nextN = chosenK + 2 > kMax ? chosenN + 1 : chosenN;
+      return {
+        nextState: { stage: 'idle', nextN, nextK },
+        tested,
+        presievedOut,
+        stageBefore,
+        stageAfter: 'invalid_proth_bounds',
+        provenPrime: null,
+      };
+    }
+
+    const N = kBig * (1n << nBig) + 1n;
+    let witness = 0;
+    for (let aNum = 2; aNum <= maxBase; aNum++) {
+      if (jacobi(BigInt(aNum), N) === -1) {
+        witness = aNum;
+        break;
+      }
+    }
+
+    if (!witness) {
+      const nextK = chosenK + 2 > kMax ? kMin : chosenK + 2;
+      const nextN = chosenK + 2 > kMax ? chosenN + 1 : chosenN;
+      return {
+        nextState: { stage: 'idle', nextN, nextK },
+        tested,
+        presievedOut,
+        stageBefore,
+        stageAfter: 'no_witness',
+        provenPrime: null,
+      };
+    }
+
+    // Initialize x_0 = a^k mod N (fast because k <= 9999, <= 14 bits).
+    const x0 = modPow(BigInt(witness), kBig, N);
+    return {
+      nextState: {
+        stage: 'sq',
+        k: chosenK,
+        n: chosenN,
+        a: witness,
+        step: 0,
+        target: chosenN - 1,
+        xHex: x0.toString(16),
+      },
+      tested,
+      presievedOut,
+      stageBefore,
+      stageAfter: 'sq',
+      provenPrime: null,
+    };
+  }
+
+  if (st.stage === 'sq') {
+    const k = Number(st.k);
+    const n = Number(st.n);
+    const a = Number(st.a);
+    const target = Number(st.target);
+    const startStep = Number(st.step);
+    const endStep = Math.min(target, startStep + squaringsPerSlice);
+
+    const N = BigInt(k) * (1n << BigInt(n)) + 1n;
+    let x = BigInt('0x' + st.xHex);
+    for (let i = startStep; i < endStep; i++) {
+      x = (x * x) % N;
+    }
+
+    if (endStep < target) {
+      return {
+        nextState: {
+          stage: 'sq',
+          k,
+          n,
+          a,
+          step: endStep,
+          target,
+          xHex: x.toString(16),
+        },
+        tested,
+        presievedOut,
+        stageBefore,
+        stageAfter: 'sq',
+        provenPrime: null,
+      };
+    }
+
+    const nextK = k + 2 > kMax ? kMin : k + 2;
+    const nextN = k + 2 > kMax ? n + 1 : n;
+
+    if (x === N - 1n) {
+      const fullDecimal = N.toString(10);
+      const fullHex = N.toString(16);
+      const provenPrime = {
+        category: 'proth-cf-proven',
+        expression: `${k}*2^${n}+1`,
+        bits: N.toString(2).length,
+        digits: fullDecimal.length,
+        fullDecimal,
+        fullHex,
+        proofMethod: 'Proth Theorem (Cloudflare Autonomous)',
+        proofWitness: `a=${a}, a^((N-1)/2) === -1 (mod N)`,
+      };
+      return {
+        nextState: { stage: 'idle', nextN, nextK },
+        tested,
+        presievedOut,
+        stageBefore,
+        stageAfter: 'proven_prime',
+        provenPrime,
+      };
+    }
+
+    return {
+      nextState: { stage: 'idle', nextN, nextK },
+      tested,
+      presievedOut,
+      stageBefore,
+      stageAfter: 'composite_proth',
+      provenPrime: null,
+    };
+  }
+
+  return {
+    nextState: { stage: 'idle', nextN: nStart, nextK: kMin },
+    tested,
+    presievedOut,
+    stageBefore,
+    stageAfter: 'idle',
+    provenPrime: null,
   };
 }

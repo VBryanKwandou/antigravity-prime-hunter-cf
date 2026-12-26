@@ -9,6 +9,7 @@ import {
   runMersenneTfSlice,
   runProthSieveSlice,
   stepBpswState,
+  stepProthProverState,
 } from '../src/math-engine.mjs';
 
 function independentIsPrimeMR(n) {
@@ -109,12 +110,41 @@ for (let i = 0; i < 4; i++) {
   stepBpswState(null, { baseCandidate: discoveredBig, presieveAttempts: 1 });
 }
 
-// 6. Accurate CPU benchmark avoiding Windows 15.625ms cpuUsage tick quantization.
-// Measures 10 full 24-slice cycles (240 combined slices including 10 complete 1024-bit prime discoveries).
+// 5b. Chunked autonomous Proth prover equivalence tests (prime 3*2^30+1, composite 5*2^30+1).
+function runChunkedProthToCompletion(k, n, squaringsPerSlice = 8) {
+  let st = null;
+  let steps = 0;
+  let provenPrime = null;
+  let lastStage = 'idle';
+  while (steps < 30) {
+    const res = stepProthProverState(st, st === null ? { fixedCandidate: { k, n }, squaringsPerSlice } : { squaringsPerSlice });
+    steps++;
+    lastStage = res.stageAfter;
+    if (res.provenPrime) {
+      provenPrime = res.provenPrime;
+      break;
+    }
+    if (res.nextState.stage === 'idle') break;
+    st = res.nextState;
+  }
+  return { provenPrime, steps, lastStage };
+}
+const ppPrime = runChunkedProthToCompletion(3, 30, 8);
+assert.ok(ppPrime.provenPrime, 'Chunked Proth prover must prove 3*2^30+1 prime');
+assert.equal(ppPrime.provenPrime.expression, '3*2^30+1');
+assert.equal(ppPrime.provenPrime.category, 'proth-cf-proven');
+const ppComp = runChunkedProthToCompletion(5, 30, 8);
+assert.equal(ppComp.provenPrime, null, 'Chunked Proth prover must reject composite 5*2^30+1');
+assert.equal(ppComp.lastStage, 'composite_proth');
+console.log(`PASS: Chunked Proth prover (3*2^30+1 proven in ${ppPrime.steps} slices, 5*2^30+1 rejected)`);
+
+// 6. Accurate 4-track CPU benchmark avoiding Windows 15.625ms cpuUsage tick quantization.
+// Measures 10 full 24-slice cycles (240 combined slices across ALL 4 tracks).
 const REPS = 10;
 const CYCLES = 24;
 let mState = { mersenneExp: 136279843, mersenneTfK: '1' };
 let pState = { prothN: 3200000, prothK: 3 };
+let ppState = null;
 let verifiedPrimesFound = 0;
 
 const cpuStart = process.cpuUsage();
@@ -126,9 +156,11 @@ for (let rep = 0; rep < REPS; rep++) {
     const mr = runMersenneTfSlice(mState);
     const pr = runProthSieveSlice(pState);
     const br = stepBpswState(bState, bState === null && !foundThisRep ? { baseCandidate: discoveredBig, presieveAttempts: 1 } : {});
+    const ppr = stepProthProverState(ppState);
     mState = { mersenneExp: mr.nextExp, mersenneTfK: mr.nextK };
     pState = { prothN: pr.nextN, prothK: pr.nextK };
     bState = br.nextState;
+    ppState = ppr.nextState;
     if (br.found.length > 0) {
       foundThisRep = true;
       verifiedPrimesFound++;
@@ -151,15 +183,26 @@ for (let i = 0; i < 50; i++) {
 const lucasCpu = process.cpuUsage(lucasStart);
 const avgLucasSliceCpuMs = (lucasCpu.user + lucasCpu.system) / 1000 / 50;
 
+// Per-stage worst-case CPU check (50 reps of Track D 2048-bit Proth squarings).
+const ppInit = stepProthProverState(null, { nStart: 2048, kMin: 3 });
+const ppStart = process.cpuUsage();
+for (let i = 0; i < 50; i++) {
+  stepProthProverState(ppInit.nextState);
+}
+const ppCpu = process.cpuUsage(ppStart);
+const avgProthSliceCpuMs = (ppCpu.user + ppCpu.system) / 1000 / 50;
+
 console.log(
-  `BENCHMARK (CPU time): ${totalSlices} combined slices | avgCpu=${avgCpuMs.toFixed(3)}ms | avgWall=${avgWallMs.toFixed(3)}ms | lucasSliceCpu=${avgLucasSliceCpuMs.toFixed(3)}ms | primesFound=${verifiedPrimesFound}/${REPS} | config=${JSON.stringify({
+  `BENCHMARK (4-track CPU): ${totalSlices} slices | avgCpu=${avgCpuMs.toFixed(3)}ms | avgWall=${avgWallMs.toFixed(3)}ms | lucasCpu=${avgLucasSliceCpuMs.toFixed(3)}ms | proth2048Cpu=${avgProthSliceCpuMs.toFixed(3)}ms | primesFound=${verifiedPrimesFound}/${REPS} | config=${JSON.stringify({
     mersenneKSteps: DEFAULT_CONFIG.mersenneKSteps,
     prothKSteps: DEFAULT_CONFIG.prothKSteps,
     bpswMrBitsPerSlice: DEFAULT_CONFIG.bpswMrBitsPerSlice,
     bpswLucasBitsPerSlice: DEFAULT_CONFIG.bpswLucasBitsPerSlice,
+    prothProverSquaringsPerSlice: DEFAULT_CONFIG.prothProverSquaringsPerSlice,
   })}`
 );
 assert.equal(verifiedPrimesFound, REPS, 'Benchmark loop must complete full 1024-bit prime discovery on every cycle');
-assert.ok(avgCpuMs <= 4.0, `Average CPU slice time ${avgCpuMs.toFixed(3)}ms exceeds 4.0ms target`);
+assert.ok(avgCpuMs <= 4.0, `Average 4-track CPU slice time ${avgCpuMs.toFixed(3)}ms exceeds 4.0ms target`);
 assert.ok(avgLucasSliceCpuMs <= 4.0, `Lucas slice CPU time ${avgLucasSliceCpuMs.toFixed(3)}ms exceeds 4.0ms target`);
+assert.ok(avgProthSliceCpuMs <= 3.0, `Proth 2048-bit slice CPU time ${avgProthSliceCpuMs.toFixed(3)}ms exceeds 3.0ms target`);
 console.log('ALL TESTS PASSED');

@@ -381,7 +381,7 @@
 
   <section class="section">
     <div class="section-head">
-      <h2 class="section-title">Status 3 Jalur Pencarian</h2>
+      <h2 class="section-title">Status 4 Jalur Pencarian (100% Otonom di Cloudflare)</h2>
       <span class="section-meta" id="last-run-meta">Run terakhir: —</span>
     </div>
     <div class="tracks-grid">
@@ -429,6 +429,21 @@
           <dt>Total kandidat diuji</dt><dd id="l-tested">—</dd>
           <dt>Run Cloudflare selesai</dt><dd id="l-runs">0</dd>
         </dl>
+      </article>
+
+      <article class="panel">
+        <div class="panel-title">
+          <h3>Track D — Proth Deterministik 2048-bit</h3>
+          <span class="badge badge-emerald">100% Cloudflare</span>
+        </div>
+        <p class="panel-desc">Pembuktian penuh Teorema Proth (~617 digit) langsung di Workers Free tanpa PC lokal / warnet.</p>
+        <dl class="kv-list">
+          <dt>Tahap aktif</dt><dd id="d-stage">idle</dd>
+          <dt>Kandidat aktif</dt><dd id="d-expr">—</dd>
+          <dt>Progress squaring</dt><dd id="d-prog">0%</dd>
+          <dt>Terbukti di Cloudflare</dt><dd id="d-proven">0</dd>
+        </dl>
+        <div class="bar-track"><div class="bar-fill" id="d-bar"></div></div>
       </article>
     </div>
   </section>
@@ -641,25 +656,52 @@ node native-runner/run-record-hunter.mjs --track mersenne-tf --worker gpu-utama 
       setText('p-surv', fmt(ps.survivors));
       setText('p-proven', fmt(ps.proven));
 
+      var pp = records.cfProthProver || {};
+      setText('d-stage', String(pp.stage || 'idle'));
+      setText('d-expr', pp.expression ? pp.expression : (pp.k + '*2^' + pp.n + '+1 (antre)'));
+      setText('d-prog', pp.stage === 'sq' ? (fmt(pp.step) + '/' + fmt(pp.target) + ' (' + Number(pp.progressPct || 0).toFixed(1) + '%)') : '0%');
+      setText('d-proven', fmt(pp.provenCount || 0));
+      var dBar = document.getElementById('d-bar');
+      if (dBar) dBar.style.width = Math.min(100, Number(pp.progressPct || 0)).toFixed(1) + '%';
+
       var proven = records.provenRecords || [];
+      var cfProven = records.cfProvenProth || [];
       var recPanel = document.getElementById('record-panel');
       var recBadge = document.getElementById('record-badge');
       var recBody = document.getElementById('record-body');
-      if (proven.length > 0 && recPanel && recBadge && recBody) {
+      if ((proven.length > 0 || cfProven.length > 0) && recPanel && recBadge && recBody) {
         recPanel.className = 'record-banner has-record';
-        recBadge.className = 'badge badge-emerald';
-        recBadge.textContent = proven.length + ' TERBUKTI';
-        recBody.innerHTML = proven.map(function (p) {
+        recBadge.className = proven.length > 0 ? 'badge badge-emerald' : 'badge badge-sky';
+        recBadge.textContent = proven.length > 0
+          ? (proven.length + ' REKOR TOP-5000')
+          : (cfProven.length + ' PROTH 617-DIGIT TERBUKTI CF');
+        var html = '';
+        if (proven.length > 0) {
+          html += proven.map(function (p) {
+            return '<div style="padding:10px 0;border-top:1px solid var(--border)">' +
+              '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center">' +
+              '<strong class="mono">' + esc(p.expression || p.decimal) + '</strong>' +
+              '<button class="btn" type="button" data-copy="' + esc((p.expression || '') + ' | ' + (p.proofWitness || '')) + '">Salin Bukti t5k.org</button>' +
+              '</div>' +
+              '<div style="font-size:12px;color:var(--text-muted);margin-top:4px">' +
+              fmt(p.digits) + ' digit · ' + esc(p.proofMethod) + ' · witness: ' + esc(p.proofWitness || '-') +
+              ' · status: ' + esc(p.submittedStatus || 'ready-to-submit') + ' · ' + esc(p.foundAt) +
+              '</div></div>';
+          }).join('');
+        } else {
+          html += '<div style="font-size:13px;color:var(--text-muted);margin-bottom:8px">Belum ada rekor dunia Top-5000 (&ge; 957.000 digit) yang terbukti penuh. Prima Proth deterministik yang terbukti 100% otonom di Cloudflare (bukan ukuran rekor Top-5000):</div>';
+        }
+        html += cfProven.map(function (p) {
           return '<div style="padding:10px 0;border-top:1px solid var(--border)">' +
             '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center">' +
             '<strong class="mono">' + esc(p.expression || p.decimal) + '</strong>' +
-            '<button class="btn" type="button" data-copy="' + esc((p.expression || '') + ' | ' + (p.proofWitness || '')) + '">Salin Bukti t5k.org</button>' +
+            '<span class="badge badge-sky">Terbukti Deterministik CF</span>' +
             '</div>' +
             '<div style="font-size:12px;color:var(--text-muted);margin-top:4px">' +
-            fmt(p.digits) + ' digit · ' + esc(p.proofMethod) + ' · witness: ' + esc(p.proofWitness || '-') +
-            ' · status: ' + esc(p.submittedStatus || 'ready-to-submit') + ' · ' + esc(p.foundAt) +
+            fmt(p.digits) + ' digit · ' + esc(p.proofMethod) + ' · ' + esc(p.proofWitness || '-') + ' · ' + esc(p.foundAt) +
             '</div></div>';
         }).join('');
+        recBody.innerHTML = html;
       }
 
       var surv = records.queuedSurvivors || [];

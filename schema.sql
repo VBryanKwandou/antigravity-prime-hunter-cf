@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS hunt_state (
   proth_sieve_eliminated INTEGER NOT NULL DEFAULT 0,
   proth_survivors INTEGER NOT NULL DEFAULT 0,
   proth_proven_count INTEGER NOT NULL DEFAULT 0,
-  bpsw_state_json TEXT
+  bpsw_state_json TEXT,
+  proth_prover_state_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS primes_ledger (

@@ -4,6 +4,7 @@ import {
   runMersenneTfSlice,
   runProthSieveSlice,
   stepBpswState,
+  stepProthProverState,
 } from './math-engine.mjs';
 
 const CF_FREE_REQUESTS_DAY = 100000;
@@ -128,6 +129,7 @@ function formatBudget(row, dayUtc) {
       bpswLucasBitsPerSlice: DEFAULT_CONFIG.bpswLucasBitsPerSlice,
       mersenneKSteps: DEFAULT_CONFIG.mersenneKSteps,
       prothKSteps: DEFAULT_CONFIG.prothKSteps,
+      prothProverSquaringsPerSlice: DEFAULT_CONFIG.prothProverSquaringsPerSlice,
     },
   };
 }
@@ -159,13 +161,21 @@ async function executeHuntSlice(env, source) {
     return { skipped: true, reason: 'daily_budget_cap_reached', budget };
   }
 
-  // Safely deserialize resumable chunked 1024-bit BPSW state.
+  // Safely deserialize resumable chunked 1024-bit BPSW and 2048-bit Proth prover states.
   let bpswState = null;
   if (stateRow.bpsw_state_json) {
     try {
       bpswState = JSON.parse(stateRow.bpsw_state_json);
     } catch {
       bpswState = null;
+    }
+  }
+  let prothProverState = null;
+  if (stateRow.proth_prover_state_json) {
+    try {
+      prothProverState = JSON.parse(stateRow.proth_prover_state_json);
+    } catch {
+      prothProverState = null;
     }
   }
 
@@ -179,13 +189,35 @@ async function executeHuntSlice(env, source) {
     prothK: stateRow.proth_k,
   });
   const bpswRes = stepBpswState(bpswState);
+  const prothProverRes = stepProthProverState(prothProverState);
   const nextBpswJson = bpswRes.nextState ? JSON.stringify(bpswRes.nextState) : null;
+  const nextProthProverJson = prothProverRes.nextState ? JSON.stringify(prothProverRes.nextState) : null;
 
   const newBpswCount = bpswRes.found.length;
+  const newProthProven = prothProverRes.provenPrime;
   const extraStatements = [];
 
-  // Cap extra row write to at most 1 per invocation so daily D1 writes stay <= 4.5% of Free Tier.
-  if (newBpswCount > 0) {
+  // Cap extra row write to at most 1 per invocation so daily D1 writes stay <= 4.8% of Free Tier.
+  if (newProthProven) {
+    extraStatements.push(
+      env.PRIME_DB.prepare(
+        `INSERT INTO primes_ledger
+          (category, expression, bits, digits, full_decimal, full_hex, proof_method, proof_witness, runner, found_at, t5k_eligible, submitted_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'proven-cf-deterministic')`
+      ).bind(
+        newProthProven.category,
+        newProthProven.expression,
+        newProthProven.bits,
+        newProthProven.digits,
+        newProthProven.fullDecimal,
+        newProthProven.fullHex,
+        newProthProven.proofMethod,
+        newProthProven.proofWitness,
+        source === 'cron' ? 'cloudflare-cron' : 'cloudflare-api',
+        nowIso
+      )
+    );
+  } else if (newBpswCount > 0) {
     const p = bpswRes.found[0];
     extraStatements.push(
       env.PRIME_DB.prepare(
@@ -241,10 +273,12 @@ async function executeHuntSlice(env, source) {
     );
   }
 
-  const persistedFound = newBpswCount > 0 ? 1 : 0;
-  const persistedMersenneElim = (newBpswCount === 0 && mersenneRes.eliminated) ? 1 : 0;
-  const persistedMersenneSurv = (newBpswCount === 0 && !mersenneRes.eliminated && mersenneRes.survivor) ? 1 : 0;
-  const persistedProthSurv = (newBpswCount === 0 && !mersenneRes.eliminated && !mersenneRes.survivor && prothRes.survivors.length > 0) ? 1 : 0;
+  const persistedProthProven = newProthProven ? 1 : 0;
+  const persistedBpswFound = (!newProthProven && newBpswCount > 0) ? 1 : 0;
+  const persistedFound = persistedProthProven + persistedBpswFound;
+  const persistedMersenneElim = (persistedFound === 0 && mersenneRes.eliminated) ? 1 : 0;
+  const persistedMersenneSurv = (persistedFound === 0 && !mersenneRes.eliminated && mersenneRes.survivor) ? 1 : 0;
+  const persistedProthSurv = (persistedFound === 0 && !mersenneRes.eliminated && !mersenneRes.survivor && prothRes.survivors.length > 0) ? 1 : 0;
   const writeCount = 2 + extraStatements.length;
   const willCap = (reqToday + 1 >= MAX_DAILY_REQUESTS || writesToday + writeCount >= MAX_DAILY_D1_WRITES) ? 1 : 0;
 
@@ -267,7 +301,9 @@ async function executeHuntSlice(env, source) {
         proth_sieve_tested = proth_sieve_tested + ?,
         proth_sieve_eliminated = proth_sieve_eliminated + ?,
         proth_survivors = proth_survivors + ?,
-        bpsw_state_json = ?
+        proth_proven_count = proth_proven_count + ?,
+        bpsw_state_json = ?,
+        proth_prover_state_json = ?
        WHERE id = 1`
     ).bind(
       persistedFound,
@@ -285,7 +321,9 @@ async function executeHuntSlice(env, source) {
       prothRes.tested,
       prothRes.eliminatedCount,
       persistedProthSurv,
-      nextBpswJson
+      persistedProthProven,
+      nextBpswJson,
+      nextProthProverJson
     ),
     env.PRIME_DB.prepare(
       `INSERT INTO daily_budget (day_utc, worker_requests, cron_runs, d1_writes, sieve_ops, bpsw_ops, budget_capped)
@@ -322,7 +360,17 @@ async function executeHuntSlice(env, source) {
       presievedOut: bpswRes.presievedOut,
       stageBefore: bpswRes.stageBefore,
       stageAfter: bpswRes.stageAfter,
-      foundPersisted: persistedFound,
+      foundPersisted: persistedBpswFound,
+    },
+    prothProver: {
+      stageBefore: prothProverRes.stageBefore,
+      stageAfter: prothProverRes.stageAfter,
+      tested: prothProverRes.tested,
+      presievedOut: prothProverRes.presievedOut,
+      next: prothProverRes.nextState && prothProverRes.nextState.stage === 'sq'
+        ? { k: prothProverRes.nextState.k, n: prothProverRes.nextState.n, step: prothProverRes.nextState.step, target: prothProverRes.nextState.target }
+        : { nextN: prothProverRes.nextState?.nextN ?? DEFAULT_CONFIG.prothProverNStart, nextK: prothProverRes.nextState?.nextK ?? 3 },
+      provenPersisted: persistedProthProven,
     },
     mersenne: {
       nextExp: mersenneRes.nextExp,
@@ -459,10 +507,21 @@ async function handleRecords(env) {
        ORDER BY updated_at DESC, id DESC
        LIMIT 25`
     ),
+    env.PRIME_DB.prepare(
+      `SELECT id, category, expression, bits, digits, full_decimal, proof_method, proof_witness, runner, found_at, submitted_status
+       FROM primes_ledger
+       WHERE category = 'proth-cf-proven'
+       ORDER BY found_at DESC, id DESC
+       LIMIT 10`
+    ),
   ]);
 
   const state = results[0].results?.[0] ?? {};
-  const provenRecords = (results[1].results ?? []).map((p) => {
+  let ppState = null;
+  if (state.proth_prover_state_json) {
+    try { ppState = JSON.parse(state.proth_prover_state_json); } catch { ppState = null; }
+  }
+  const mapPrimeRow = (p) => {
     const dec = String(p.full_decimal || '');
     return {
       id: p.id,
@@ -477,7 +536,9 @@ async function handleRecords(env) {
       foundAt: p.found_at,
       submittedStatus: p.submitted_status,
     };
-  });
+  };
+  const provenRecords = (results[1].results ?? []).map(mapPrimeRow);
+  const cfProvenProth = (results[4].results ?? []).map(mapPrimeRow);
   const mapCand = (c) => ({
     id: c.id,
     track: c.track,
@@ -510,7 +571,21 @@ async function handleRecords(env) {
       proven: Number(state.proth_proven_count ?? 0),
       top5000ThresholdDigits: 957000,
     },
+    cfProthProver: {
+      stage: ppState?.stage || 'idle',
+      expression: ppState?.stage === 'sq' ? `${ppState.k}*2^${ppState.n}+1` : null,
+      k: Number(ppState?.k ?? ppState?.nextK ?? DEFAULT_CONFIG.prothProverKMin),
+      n: Number(ppState?.n ?? ppState?.nextN ?? DEFAULT_CONFIG.prothProverNStart),
+      witness: ppState?.stage === 'sq' ? Number(ppState.a) : null,
+      step: Number(ppState?.step ?? 0),
+      target: Number(ppState?.target ?? 0),
+      progressPct: ppState?.stage === 'sq' && Number(ppState.target) > 0
+        ? Number(((Number(ppState.step) / Number(ppState.target)) * 100).toFixed(1))
+        : 0,
+      provenCount: cfProvenProth.length,
+    },
     provenRecords,
+    cfProvenProth,
     eliminatedFactors: (results[2].results ?? []).map(mapCand),
     queuedSurvivors: (results[3].results ?? []).map(mapCand),
   });
