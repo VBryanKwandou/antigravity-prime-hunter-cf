@@ -4,5 +4,6 @@
 .vercel
 node_modules/
 record-proofs.txt
+prime.txt
 *.log
 *.abc

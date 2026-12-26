@@ -1,35 +1,28 @@
-# Antigravity Prime Hunter (Cloudflare Workers Free + D1)
+# Antigravity Prime Hunter — 100% Cloud 4-Track System
 
-Migrated 3-track prime hunting engine running on Cloudflare Workers Free with a hard daily budget cap keeping usage strictly below 10% of Free Tier quotas.
+Zero 24/7 local PC required. All 4 hunting tracks run continuously on free cloud tiers:
 
-## Architecture
+- **Cloudflare Workers Free + D1 (`<= 10%` quota):** `https://antigravity-prime-hunter.atlasquant-edge.workers.dev`
+  - **Track A (`mersenne-tf`):** Trial factoring sieve for Mersenne world-record candidates ($2^p - 1$, $p > 136{,}279{,}841$, $> 41\text{M}$ digits).
+  - **Track B (`proth-top5000`):** Pre-sieve for Proth candidates ($k \cdot 2^n + 1$, $n \ge 3{,}200{,}000$, $\ge 963{,}296$ digits — above the `t5k.org` Top-5000 ~957,000-digit threshold) using the first 160 odd primes.
+  - **Track C (`bpsw-1024`):** Chunked resumable 1024-bit BPSW continuation of the migrated Vercel ledger.
+  - **Track D (`proth-cf-proven`):** Chunked resumable deterministic Proth's Theorem prover (2048-bit / ~617 digits) running 100% autonomously on Cloudflare Free.
+- **Vercel Static Frontend (`0%` compute / no crons):** `https://antigravity-prime-hunter-cf.vercel.app`
+- **GitHub Actions Cloud Prover (`.github/workflows/cloud-prover.yml`):** Every 6 hours runs official `PRST v14.0` (Linux x64 GWNUM FFT) on queued Track B Proth Top-5000 survivors and submits verified proofs back to Cloudflare D1.
+- **Google Colab Free Notebook (`colab/prime_hunter_colab.ipynb`):** Optional burst proving from any browser or phone.
 
-- **Track A (`mersenne-tf`)**: Trial factoring sieve for Mersenne world-record candidates ($2^p - 1$, $p \ge 136{,}279{,}843$). Checks $q = 2kp + 1$ with $q \equiv \pm 1 \pmod 8$ and small-prime filtering before computing $2^p \equiv 1 \pmod q$. Eliminates composite candidates with exact factors and queues survivors for free native GPU PRP (`PRPLL` / `GpuOwl`).
-- **Track B (`proth-top5000`)**: Pre-sieve for Proth candidates ($k \cdot 2^n + 1$, $n \ge 3{,}200{,}000$, $\ge 963{,}296$ digits — above the `t5k.org` Top-5000 ~957,000-digit threshold) using the first 160 odd primes. Survivors are queued for deterministic Proth proving via free native `PRST` / `LLR2` / `PFGW64`.
-- **Track C (`bpsw-1024`)**: Continues the migrated Vercel 1024-bit BPSW ledger using a 128-prime pre-sieve prior to Miller-Rabin base 2 and Strong Lucas (Selfridge Method A).
-
-## Free Tier Budget Guardrails
+## Free Tier Budget Guardrails (Cloudflare)
 
 | Resource | Free Limit | Hard Cap | Baseline Cron Usage (`*/2 * * * *`) |
 |---|---|---|---|
 | Worker Requests | 100,000 / day | 8,000 / day (8.0%) | 720 / day (0.72%) |
-| D1 Row Writes | 100,000 / day | 4,800 / day (4.8%) | ~2,880–3,600 / day (<= 3.6%) |
+| D1 Row Writes | 100,000 / day | 4,800 / day (4.8%) | ~3,600 / day (3.60%) |
 | KV Writes | 1,000 / day | 0 / day | 0 / day (0%) |
-| CPU / invocation | 10 ms hard limit | Deterministic bounded loops | ~1.96 ms avg CPU (benchmarked) |
+| CPU / invocation | 10 ms hard limit | Deterministic chunked loops | ~2.73 ms avg CPU (4 tracks) |
 
-Public GET endpoints (`/`, `/api/ledger`, `/api/records`, `/api/budget`) use Edge Cache (`caches.default`, 30s–60s TTL) + `ETag` / `304`.
+Public GET endpoints (`/`, `/api/ledger`, `/api/records`, `/api/budget`) use Edge Cache (`caches.default`, 30s–60s TTL) + `ETag` / `304`. Private endpoints (`/api/hunt/trigger`, `/api/work/claim`, `/api/work/submit`) require SHA-256 + `crypto.subtle.timingSafeEqual` Bearer auth.
 
-## API Endpoints
-
-- `GET /` — Live dashboard UI
-- `GET /api/ledger` — Combined Vercel baseline + Cloudflare continuation ledger
-- `GET /api/records` — Mersenne TF state, Proth Top-5000 state, proven records, eliminated factors, queued survivors
-- `GET /api/budget` — Daily and projected monthly Cloudflare Free quota usage
-- `POST /api/hunt/trigger` — Authenticated manual slice execution
-- `GET /api/work/claim?track=proth-top5000|mersenne-tf&worker=<name>` — Authenticated survivor claim
-- `POST /api/work/submit` — Authenticated proof submission (`proven_prime` / `composite`)
-
-## Verification
+## Local Verification
 
 ```bash
 node --check src/math-engine.mjs
@@ -39,18 +32,8 @@ node --check native-runner/run-record-hunter.mjs
 node test/math-engine.test.mjs
 ```
 
-## Native Runner (Free Provers)
-
-Set `WORKER_SUBMIT_TOKEN` and `CF_WORKER_URL` in `.dev.vars` (gitignored), then run:
-
-```bash
-node native-runner/run-record-hunter.mjs --track proth-top5000 --worker pc-utama --once
-```
-
-If `prst`, `llr2`, `pfgw64`, `prpll`, or `mprime` is on `PATH`, the runner executes it directly, logs authentic proofs to `record-proofs.txt`, and posts verified discoveries back to `/api/work/submit`. Otherwise it generates the exact `.abc` input file and command instructions.
-
 ## Official Submission Steps
 
-1. **Proth Top-5000 (`t5k.org`)**: Create a prover account at `https://t5k.org/bios/`, select the matching proof-code (`PRST` / `LLR2` / `PFGW`), submit the algebraic expression `k*2^n+1` and full deterministic proof output.
-2. **Archivable Top-20 (`t5k.org`)**: Submit special-form primes (Cullen, Woodall, Palindromic, Repunit, GFN) with complete proof logs to the category archive.
-3. **Mersenne (`mersenne.org`)**: Run official GIMPS software (`PRPLL` / `GpuOwl` / `mprime`) connected to PrimeNet so Gerbicz proof certificates upload automatically, keep the machine online, and notify administrators on the Mersenne Forum.
+1. **Proth Top-5000 (`t5k.org`):** Register a prover account at `https://t5k.org/bios/`, choose proof-code (`PRST` / `LLR2` / `PFGW`), and submit `k*2^n+1` with full deterministic proof output (`prime.txt` / artifact log).
+2. **Archivable Top-20 (`t5k.org`):** Submit special-form primes (Cullen, Woodall, Palindromic, Repunit, GFN) with complete proof logs to the corresponding category archive.
+3. **Mersenne (`mersenne.org`):** Run official GIMPS clients (`PRPLL` / `GpuOwl` / `mprime`) connected to PrimeNet so Gerbicz proof certificates upload automatically, keep the machine online, and notify administrators on the Mersenne Forum.

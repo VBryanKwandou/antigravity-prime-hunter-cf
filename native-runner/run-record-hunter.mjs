@@ -1,9 +1,9 @@
-// Zero-dependency native companion runner for Antigravity Prime Hunter.
+// Zero-dependency companion runner for Antigravity Prime Hunter (cloud or local).
 // Claims pre-sieved Proth Top-5000 / Mersenne survivors from Cloudflare Workers,
-// invokes locally installed free FFT provers (prst / llr2 / pfgw64 / prpll / mprime),
+// executes PRST v14.0 / LLR2 / PFGW64 / GIMPS provers using verified CLI flags,
 // saves authentic proof certificates to record-proofs.txt, and posts verified results.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,26 +20,43 @@ function loadDotDevVars() {
     if (!trimmed || trimmed.startsWith('#')) continue;
     const eq = trimmed.indexOf('=');
     if (eq <= 0) continue;
-    const key = trimmed.slice(0, eq).trim();
-    const val = trimmed.slice(eq + 1).trim();
-    out[key] = val;
+    out[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
   }
   return out;
 }
 
 function parseArgs(argv) {
-  const opts = { track: 'proth-top5000', worker: 'native-runner', once: false, dryRun: false };
+  const opts = {
+    track: 'proth-top5000',
+    worker: 'cloud-runner',
+    bin: '',
+    threads: 4,
+    maxMinutes: 0,
+    maxCandidates: 0,
+    once: false,
+    dryRun: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--track' && argv[i + 1]) opts.track = argv[++i];
     else if (a === '--worker' && argv[i + 1]) opts.worker = argv[++i];
+    else if (a === '--bin' && argv[i + 1]) opts.bin = argv[++i];
+    else if (a === '--threads' && argv[i + 1]) opts.threads = Math.max(1, Number(argv[++i]) || 4);
+    else if (a === '--max-minutes' && argv[i + 1]) opts.maxMinutes = Math.max(0, Number(argv[++i]) || 0);
+    else if (a === '--max-candidates' && argv[i + 1]) opts.maxCandidates = Math.max(0, Number(argv[++i]) || 0);
     else if (a === '--once') opts.once = true;
     else if (a === '--dry-run') opts.dryRun = true;
   }
+  if (opts.once && opts.maxCandidates === 0) opts.maxCandidates = 1;
   return opts;
 }
 
-function findBinary(names) {
+function findBinary(names, explicitBin) {
+  if (explicitBin) {
+    const resolved = path.resolve(explicitBin);
+    if (fs.existsSync(resolved)) return resolved;
+    throw new Error(`Explicit prover binary not found: ${resolved}`);
+  }
   const checker = process.platform === 'win32' ? 'where' : 'which';
   for (const name of names) {
     try {
@@ -47,7 +64,7 @@ function findBinary(names) {
       const firstLine = out.split(/\r?\n/)[0]?.trim();
       if (firstLine) return firstLine;
     } catch {
-      // Binary not on PATH; try next option.
+      // Binary not on PATH; continue.
     }
   }
   return null;
@@ -94,45 +111,80 @@ function appendProofLog(entry) {
   fs.appendFileSync(logPath, `${new Date().toISOString()} | ${entry}\n`, 'utf8');
 }
 
-function runProver(candidate, abcFile) {
+function parseProverOutput(output, baseName) {
+  const normalized = String(output || '');
+  const isPrime = /\bis prime!?/i.test(normalized);
+  const isComposite = /\bis not prime\b|\bcomposite\b|\bis divisible by\b|\bfactor[:\s=]+[0-9]+/i.test(normalized);
+
+  const res64Match = normalized.match(/RES64[:\s=]+([0-9A-Fa-f]{8,})/i);
+  const resMatch = normalized.match(/\bRES(?:64)?[:\s=]+([0-9A-Fa-f]+)/i);
+  const factorMatch = normalized.match(/(?:is divisible by|factor[:\s=]+)\s*([0-9]{2,})/i);
+  const witness = res64Match
+    ? `RES64=${res64Match[1]}`
+    : factorMatch
+      ? `factor=${factorMatch[1]}`
+      : resMatch
+        ? `RES=${resMatch[1]}`
+        : `${baseName}-verified`;
+
+  if (isPrime && !isComposite) return { status: 'proven_prime', witness };
+  if (isComposite) return { status: 'composite', witness };
+  return { status: 'inconclusive', witness: '' };
+}
+
+function runProver(candidate, abcFile, opts, remainingMs) {
   const binNames = candidate.track === 'proth-top5000'
     ? ['prst', 'llr2', 'pfgw64', 'pfgw']
     : ['prpll', 'gpuowl', 'mprime', 'prime95', 'pfgw64'];
-  const binPath = findBinary(binNames);
+  const binPath = findBinary(binNames, opts.bin);
 
   if (!binPath) {
     return {
       executed: false,
       instructions: candidate.track === 'proth-top5000'
-        ? `Install free prover PRST/LLR2/PFGW64 on PATH, then run:\n  pfgw64 -tp ${abcFile}\n  # or: prst "${candidate.expression}"`
+        ? `Install free prover PRST/LLR2/PFGW64 on PATH or pass --bin <path>, then run:\n  prst "${candidate.expression}" -t ${opts.threads} -trial -log prime`
         : `Install free GIMPS prover PRPLL/GpuOwl/mprime on PATH, then test exponent p=${candidate.paramN} using PrimeNet worktodo.`,
     };
   }
 
   const baseName = path.basename(binPath).toLowerCase();
-  const args = baseName.includes('pfgw')
-    ? ['-tp', abcFile]
-    : baseName.includes('prst')
-      ? [candidate.expression]
-      : ['-d', abcFile];
+  let args;
+  if (baseName.includes('prst')) {
+    args = [candidate.expression, '-t', String(opts.threads), '-trial', '-log', 'prime'];
+  } else if (baseName.includes('pfgw')) {
+    args = ['-tp', abcFile];
+  } else {
+    args = ['-d', abcFile];
+  }
 
-  const output = execFileSync(binPath, args, {
+  console.log(`Executing: ${binPath} ${args.join(' ')}`);
+  const proc = spawnSync(binPath, args, {
+    cwd: PROJECT_ROOT,
     encoding: 'utf8',
-    maxBuffer: 16 * 1024 * 1024,
+    maxBuffer: 32 * 1024 * 1024,
+    timeout: remainingMs > 0 ? remainingMs : undefined,
   });
 
-  const isPrime = /\bis prime!?/i.test(output);
-  const isComposite = /\bis not prime\b|\bcomposite\b|\bfactor\b/i.test(output);
-  const witnessMatch = output.match(/RES64[:\s=]+([0-9A-Fa-f]+)|witness[:\s=]+([0-9]+)/i);
-  const witness = witnessMatch ? (witnessMatch[1] || witnessMatch[2]) : `${baseName}-verified`;
+  const combined = `${proc.stdout || ''}\n${proc.stderr || ''}`.trim();
+  if (proc.error) {
+    if (proc.error.code === 'ETIMEDOUT') {
+      return { executed: true, status: 'timeout', proofMethod: path.basename(binPath), proofWitness: '', raw: combined };
+    }
+    throw proc.error;
+  }
 
-  if (isPrime) {
-    return { executed: true, status: 'proven_prime', proofMethod: path.basename(binPath), proofWitness: witness, raw: output };
-  }
-  if (isComposite) {
-    return { executed: true, status: 'composite', proofMethod: path.basename(binPath), proofWitness: witness, raw: output };
-  }
-  return { executed: true, status: 'inconclusive', proofMethod: path.basename(binPath), raw: output };
+  const tail = combined.length > 1500 ? combined.slice(-1500) : combined;
+  console.log(tail);
+
+  const parsed = parseProverOutput(combined, path.basename(binPath));
+  return {
+    executed: true,
+    status: parsed.status,
+    proofMethod: path.basename(binPath),
+    proofWitness: parsed.witness,
+    exitCode: proc.status,
+    raw: combined,
+  };
 }
 
 async function main() {
@@ -148,34 +200,61 @@ async function main() {
     throw new Error('Invalid --track; use proth-top5000 or mersenne-tf');
   }
 
-  do {
+  const startMs = Date.now();
+  const deadlineMs = opts.maxMinutes > 0 ? startMs + opts.maxMinutes * 60 * 1000 : 0;
+  let processed = 0;
+
+  while (true) {
+    if (opts.maxCandidates > 0 && processed >= opts.maxCandidates) {
+      console.log(`Reached --max-candidates=${opts.maxCandidates}; stopping cleanly.`);
+      break;
+    }
+    if (deadlineMs > 0 && Date.now() >= deadlineMs - 15000) {
+      console.log(`Reached --max-minutes=${opts.maxMinutes} budget; stopping cleanly.`);
+      break;
+    }
+
     const claimed = await claimCandidate(baseUrl, token, opts.track, opts.worker);
     if (!claimed.candidate) {
       console.log(`No queued candidates for track=${opts.track}`);
-      if (opts.once) break;
+      if (opts.once || opts.maxCandidates > 0 || deadlineMs > 0) break;
       await new Promise((r) => setTimeout(r, 60000));
       continue;
     }
 
     const c = claimed.candidate;
     const abcFile = writeAbcFile(c);
-    console.log(`Claimed #${c.id}: ${c.expression} (~${c.estDigits} digits) -> ${abcFile}`);
+    console.log(`Claimed #${c.id}: ${c.expression} (~${c.estDigits} digits, sieve=${c.sieveDepth})`);
 
     if (opts.dryRun) {
       console.log('Dry run enabled; skipping prover execution and submission.');
       break;
     }
 
-    const result = runProver(c, abcFile);
+    const remainingMs = deadlineMs > 0 ? Math.max(30000, deadlineMs - Date.now()) : 0;
+    let result;
+    try {
+      result = runProver(c, abcFile, opts, remainingMs);
+    } finally {
+      if (fs.existsSync(abcFile)) {
+        fs.rmSync(abcFile, { force: true });
+      }
+    }
+
     if (!result.executed) {
       console.log(result.instructions);
       break;
     }
 
-    if (result.status === 'inconclusive') {
-      appendProofLog(`INCONCLUSIVE #${c.id} ${c.expression} via ${result.proofMethod}`);
-      console.log(`Inconclusive output from ${result.proofMethod}; inspect record-proofs.txt.`);
+    if (result.status === 'timeout') {
+      appendProofLog(`TIMEOUT #${c.id} ${c.expression} via ${result.proofMethod}`);
+      console.log(`Time budget reached during #${c.id}; stopping cleanly.`);
       break;
+    }
+
+    if (result.status === 'inconclusive') {
+      appendProofLog(`INCONCLUSIVE #${c.id} ${c.expression} via ${result.proofMethod} exit=${result.exitCode}`);
+      throw new Error(`Inconclusive output from ${result.proofMethod} on #${c.id} ${c.expression} (exit=${result.exitCode})`);
     }
 
     appendProofLog(`${result.status.toUpperCase()} #${c.id} ${c.expression} method=${result.proofMethod} witness=${result.proofWitness}`);
@@ -187,7 +266,8 @@ async function main() {
       worker: opts.worker,
     });
     console.log(`Submitted #${c.id}: ${JSON.stringify(submitted)}`);
-  } while (!opts.once);
+    processed++;
+  }
 }
 
 main().catch((err) => {

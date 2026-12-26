@@ -1,0 +1,84 @@
+name: Cloud Proth Top-5000 Prover (PRST v14.0)
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      max_candidates:
+        description: 'Maximum Proth Top-5000 candidates to test this run'
+        required: false
+        default: '3'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-prover
+  cancel-in-progress: false
+
+jobs:
+  prove-proth-top5000:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download and extract official PRST v14.0 (Linux x64)
+        run: |
+          set -euo pipefail
+          if ! command -v 7z >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full
+          fi
+          mkdir -p prst-bin
+          curl -fsSL -o prst-14.0-linux64.7z \
+            https://github.com/patnashev/prst/releases/download/v14.0/prst-14.0-linux64.7z
+          7z x -y prst-14.0-linux64.7z -oprst-bin >/dev/null
+          rm -f prst-14.0-linux64.7z
+          PRST_PATH=$(find prst-bin -type f -name 'prst' | head -n 1)
+          if [ -z "$PRST_PATH" ]; then
+            echo "ERROR: prst binary not found after extraction"
+            exit 1
+          fi
+          chmod +x "$PRST_PATH"
+          echo "PRST_PATH=$PRST_PATH" >> "$GITHUB_ENV"
+
+      - name: Smoke test PRST on known Proth prime (3*2^30+1)
+        run: |
+          set -euo pipefail
+          OUT=$("$PRST_PATH" "3*2^30+1" -t 2)
+          echo "$OUT"
+          echo "$OUT" | grep -qi "is prime"
+
+      - name: Claim and prove Track B Proth Top-5000 survivors from Cloudflare
+        env:
+          CF_WORKER_URL: ${{ secrets.CF_WORKER_URL }}
+          WORKER_SUBMIT_TOKEN: ${{ secrets.WORKER_SUBMIT_TOKEN }}
+          MAX_CANDIDATES: ${{ inputs.max_candidates || '3' }}
+        run: |
+          set -euo pipefail
+          node native-runner/run-record-hunter.mjs \
+            --track proth-top5000 \
+            --worker github-actions-prst \
+            --bin "$PRST_PATH" \
+            --threads 4 \
+            --max-minutes 8 \
+            --max-candidates "$MAX_CANDIDATES"
+
+      - name: Upload proof artifacts (prime.txt and record-proofs.txt)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proth-proof-logs-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 90
+          path: |
+            prime.txt
+            record-proofs.txt
